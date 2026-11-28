@@ -1,23 +1,4 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import {
-  LayoutDashboard,
-  FileText,
-  Table as TableIcon,
-  MessageSquare,
-  Building2,
-  Mail,
-  ChevronLeft,
-  ChevronRight,
-  ShieldCheck,
-  Lock,
-  Loader2,
-  AlertCircle,
-  Sparkles,
-  LogOut,
-  Menu,
-  X,
-} from 'lucide-react';
-import { Header } from '@/components/common/Header';
 import { DashboardTab } from './coordinator/DashboardTab';
 import { ReportsTab } from './coordinator/ReportsTab';
 import { SummaryTab } from './coordinator/SummaryTab';
@@ -42,15 +23,14 @@ export const CoordinatorPortal: React.FC = () => {
   // Auth state
   const [session, setSession] = useState<any>(null);
   const [authChecking, setAuthChecking] = useState(true);
-  const [loginEmail, setLoginEmail] = useState('ecell@psgcas.ac.in');
+  const [loginEmail, setLoginEmail] = useState('iic@psgcas.ac.in');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginLoading, setLoginLoading] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
 
   // Active section
   const [activeTab, setActiveTab] = useState<ActiveTab>('dashboard');
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Data state
   const [reports, setReports] = useState<Report[]>([]);
@@ -83,7 +63,7 @@ export const CoordinatorPortal: React.FC = () => {
     async function checkAuth() {
       setAuthChecking(true);
       if (IS_TEST_MODE) {
-        setSession({ user: { email: 'coordinator.demo@psgcas.ac.in' } });
+        setSession({ user: { email: 'iic@psgcas.ac.in' } });
         setAuthChecking(false);
         return;
       }
@@ -162,7 +142,6 @@ export const CoordinatorPortal: React.FC = () => {
 
     if (IS_TEST_MODE) return;
 
-    // Real-time updates for reports and queries
     const channel = supabase
       .channel('iic-reports-realtime')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'reports' }, () => {
@@ -186,7 +165,7 @@ export const CoordinatorPortal: React.FC = () => {
 
     if (IS_TEST_MODE) {
       setSession({
-        user: { email: loginEmail || 'coordinator.demo@psgcas.ac.in' },
+        user: { email: loginEmail || 'iic@psgcas.ac.in' },
       });
       setLoginLoading(false);
       return;
@@ -200,7 +179,6 @@ export const CoordinatorPortal: React.FC = () => {
 
       if (error) throw error;
 
-      // Verify admin authorization via RPC or public.admins table
       const authorized = await checkAdminAccess(loginEmail);
       if (!authorized) {
         await supabase.auth.signOut();
@@ -356,6 +334,25 @@ export const CoordinatorPortal: React.FC = () => {
     }
   };
 
+  // Update compliance record (for NISP/NIRF)
+  const handleUpdateCompliance = (compKey: string, updates: Partial<ComplianceItem>) => {
+    setCompliance((prev) => ({
+      ...prev,
+      [compKey]: {
+        ...(prev[compKey] || { id: compKey, code: compKey.split(':')[1], year: Number(compKey.split(':')[0]) }),
+        ...updates,
+      },
+    }));
+  };
+
+  // Copy department submission link
+  const handleCopyLink = () => {
+    const url = `${window.location.origin}/submit`;
+    navigator.clipboard.writeText(url);
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 2000);
+  };
+
   // Unread badge count
   const unreadReportsCount = useMemo(() => {
     return reports.filter((r) => !r.seen_at).length;
@@ -366,359 +363,233 @@ export const CoordinatorPortal: React.FC = () => {
     return queries.filter((q) => q.status !== 'Resolved').length;
   }, [queries]);
 
-  // Auth checking loading indicator
+  // Loading state
   if (authChecking) {
     return (
-      <div className="min-h-screen bg-[#F5F9F6] flex items-center justify-center p-4">
-        <div className="text-center">
-          <Loader2 className="w-8 h-8 animate-spin text-[#198754] mx-auto mb-3" />
-          <p className="text-xs font-semibold text-[#64756B]">Initializing coordinator portal…</p>
-        </div>
+      <div className="wrap" style={{ textAlign: 'center', paddingTop: '80px' }}>
+        <p className="hint">Initializing coordinator portal…</p>
       </div>
     );
   }
 
-  // Not signed in: Login Screen
+  // Not signed in: Login screen matching legacy-backup/index.html
   if (!session) {
     return (
-      <div className="min-h-screen bg-[#F5F9F6] flex flex-col justify-between">
-        <Header variant="department" isTestMode={IS_TEST_MODE} />
-
-        <div className="flex-1 flex items-center justify-center p-4 my-8">
-          <div className="bg-white rounded-3xl p-7 sm:p-9 max-w-md w-full border border-[#DFEAE2] shadow-xl">
-            <div className="text-center mb-6">
-              <div className="w-14 h-14 bg-[#DDF3E8] rounded-2xl p-2 border border-[#BCE5D2] shadow-sm flex items-center justify-center mx-auto mb-4">
-                <img src="/psgcas.png" alt="PSGCAS" className="w-full h-full object-contain" />
-              </div>
-              <h2 className="text-xl font-bold text-[#1C3027]">Coordinator Portal Sign In</h2>
-              <p className="text-xs text-[#64756B] mt-1">
-                Authorized access for CII&amp;E Innovation Council Administrators
-              </p>
-            </div>
-
-            {loginError && (
-              <div className="mb-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                <span>{loginError}</span>
-              </div>
-            )}
-
-            {IS_TEST_MODE && (
-              <div className="mb-4 p-3 rounded-xl bg-[#DDF3E8] border border-[#BCE5D2] text-[#145A42] text-xs flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[#198754] shrink-0" />
-                <span>Test Mode active: click Sign In with any credentials to explore.</span>
-              </div>
-            )}
-
-            <form onSubmit={handleLogin} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-semibold text-[#1C3027] mb-1">Email Address</label>
-                <input
-                  type="email"
-                  value={loginEmail}
-                  onChange={(e) => setLoginEmail(e.target.value)}
-                  placeholder="coordinator@psgcas.ac.in"
-                  className="w-full border border-[#DFEAE2] rounded-xl p-3 text-[#1C3027] focus:outline-none focus:ring-2 focus:ring-[#198754] focus:border-[#145A42]"
-                  required={!IS_TEST_MODE}
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-[#1C3027] mb-1">Password</label>
-                <input
-                  type="password"
-                  value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full border border-[#DFEAE2] rounded-xl p-3 text-[#1C3027] focus:outline-none focus:ring-2 focus:ring-[#198754] focus:border-[#145A42]"
-                  required={!IS_TEST_MODE}
-                />
-              </div>
-
-              <button
-                type="submit"
-                disabled={loginLoading}
-                className="w-full mt-2 inline-flex items-center justify-center gap-2 py-3 rounded-xl font-bold text-sm text-white bg-[#145A42] hover:bg-[#198754] shadow-md hover:shadow-lg transition-all disabled:opacity-50"
-              >
-                {loginLoading ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Signing in…</span>
-                  </>
-                ) : (
-                  <>
-                    <Lock className="w-4 h-4" />
-                    <span>Sign In to Coordinator Portal</span>
-                  </>
-                )}
-              </button>
-            </form>
-          </div>
-        </div>
-
-        <footer className="py-4 text-center text-xs text-[#64756B] border-t border-[#DFEAE2] bg-white">
-          PSG College of Arts &amp; Science · Centre for Innovation, Incubation &amp; Entrepreneurship
-        </footer>
-      </div>
-    );
-  }
-
-  // Navigation Items
-  const navItems = [
-    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'reports', label: 'All Reports', icon: FileText, badge: unreadReportsCount },
-    { id: 'summary', label: 'Summary', icon: TableIcon },
-    { id: 'queries', label: 'Queries', icon: MessageSquare, badge: openQueriesCount },
-    { id: 'departments', label: 'Departments & Faculty', icon: Building2 },
-    { id: 'emails', label: 'Emails', icon: Mail },
-  ];
-
-  return (
-    <div className="min-h-screen bg-[#F5F9F6] overflow-x-hidden">
-      {/* Mobile Drawer Backdrop */}
-      {mobileMenuOpen && (
-        <div
-          className="fixed inset-0 bg-black/50 backdrop-blur-xs z-40 lg:hidden"
-          onClick={() => setMobileMenuOpen(false)}
-          aria-hidden="true"
-        />
-      )}
-
-      {/* Left Sidebar - Deep Forest Green (#145A42) - Fixed Position */}
-      <aside
-        className={`fixed top-0 left-0 h-screen bg-[#145A42] border-r border-[#0E3F2E] text-white flex flex-col justify-between overflow-y-auto transition-all duration-300 z-50 lg:z-30 shadow-lg lg:shadow-none ${
-          mobileMenuOpen ? 'translate-x-0 w-64' : '-translate-x-full lg:translate-x-0'
-        } ${sidebarCollapsed ? 'lg:w-20' : 'lg:w-64'}`}
-      >
-        <div className="p-4 space-y-6">
-          {/* Sidebar Top: PSGCAS & IIC Branding */}
-          <div className="space-y-4">
-            {/* PSGCAS */}
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-white p-1 flex items-center justify-center shrink-0 shadow-xs">
-                  <img src="/psgcas.png" alt="PSGCAS" className="w-full h-full object-contain" />
-                </div>
-                {(!sidebarCollapsed || mobileMenuOpen) && (
-                  <div className="min-w-0">
-                    <h2 className="text-sm font-bold tracking-tight text-white leading-tight truncate">
-                      PSGCAS
-                    </h2>
-                    <p className="text-[10px] text-[#DDF3E8]/80 truncate">
-                      PSG College of Arts &amp; Science
-                    </p>
-                  </div>
-                )}
-              </div>
-              {/* Mobile Close Button */}
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(false)}
-                className="lg:hidden p-1.5 rounded-lg text-white/80 hover:text-white hover:bg-white/10 transition-colors"
-                aria-label="Close menu"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* IIC */}
-            <div className="flex items-center gap-3 pt-1 border-t border-white/10">
-              <div className="w-10 h-10 rounded-xl bg-white p-1 flex items-center justify-center shrink-0 shadow-xs">
-                <img src="/IIC.png" alt="IIC" className="w-full h-full object-contain" />
-              </div>
-              {(!sidebarCollapsed || mobileMenuOpen) && (
-                <div className="min-w-0">
-                  <h3 className="text-xs font-bold text-white tracking-tight leading-tight truncate">
-                    IIC Report Tracker
-                  </h3>
-                  <p className="text-[10px] text-[#DDF3E8]/80 truncate">
-                    CII&amp;E
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Navigation Links */}
-          <nav className="space-y-1.5 pt-2">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
-
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => {
-                    setActiveTab(item.id as ActiveTab);
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`w-full flex items-center gap-3 px-3.5 py-3 rounded-xl text-xs font-semibold transition-all ${
-                    isActive
-                      ? 'bg-[#198754] text-white shadow-md'
-                      : 'text-white/80 hover:bg-white/10 hover:text-white'
-                  }`}
-                  title={sidebarCollapsed ? item.label : undefined}
-                >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  {(!sidebarCollapsed || mobileMenuOpen) && (
-                    <span className="flex-1 text-left truncate">{item.label}</span>
-                  )}
-                  {item.badge != null && item.badge > 0 && (
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        isActive
-                          ? 'bg-[#DDF3E8] text-[#145A42]'
-                          : 'bg-[#198754] text-white'
-                      } ${sidebarCollapsed && !mobileMenuOpen ? 'absolute top-1 right-1' : 'ml-auto'}`}
-                    >
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-
-        {/* Sidebar Bottom: Coordinator Profile + Collapse Toggle */}
-        <div className="p-3 border-t border-white/10 space-y-2">
-          {/* Profile Card */}
-          <div className="bg-black/20 rounded-xl p-2.5 flex items-center gap-3">
-            <div className="w-8 h-8 rounded-full bg-[#198754] text-white font-bold flex items-center justify-center text-xs shrink-0 shadow-xs">
-              C
-            </div>
-            {(!sidebarCollapsed || mobileMenuOpen) && (
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-bold text-white truncate">Coordinator</p>
-                <p className="text-[10px] text-[#DDF3E8]/80 truncate">CII&amp;E - PSGCAS</p>
-              </div>
-            )}
-          </div>
-
-          {/* Toggle sidebar button (desktop only) */}
-          <button
-            type="button"
-            onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
-            className="hidden lg:flex w-full items-center justify-center py-1.5 text-xs text-white/70 hover:text-white hover:bg-white/10 rounded-lg transition-colors"
-            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          >
-            {sidebarCollapsed ? (
-              <ChevronRight className="w-4 h-4" />
-            ) : (
-              <div className="flex items-center gap-1.5 text-[11px]">
-                <ChevronLeft className="w-3.5 h-3.5" />
-                <span>Collapse menu</span>
-              </div>
-            )}
-          </button>
-        </div>
-      </aside>
-
-      {/* Main Content Area */}
-      <div
-        className={`flex-1 flex flex-col min-w-0 min-h-screen transition-all duration-300 ${
-          sidebarCollapsed ? 'lg:ml-20' : 'lg:ml-64'
-        }`}
-      >
-        {/* Top Header */}
-        <header className="bg-white border-b border-[#DFEAE2] sticky top-0 z-20 shadow-xs">
-          <div className="w-full px-5 sm:px-8 lg:px-9 h-[90px] flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3 sm:gap-5 min-w-0">
-              {/* Mobile Menu Hamburger Button */}
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(true)}
-                className="lg:hidden p-2 -ml-1 sm:-ml-2 rounded-xl text-[#145A42] hover:bg-[#DDF3E8] transition-colors focus:outline-hidden"
-                aria-label="Open navigation menu"
-              >
-                <Menu className="w-6 h-6" />
-              </button>
-
-              <div className="w-12 h-12 sm:w-[52px] sm:h-[52px] rounded-2xl bg-[#DDF3E8] p-2 flex items-center justify-center shrink-0 border border-[#BCE5D2] shadow-xs">
-                <img src="/IIC.png" alt="IIC Logo" className="w-full h-full object-contain" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  <h1 className="text-lg sm:text-[23px] font-bold text-[#1C3027] tracking-tight leading-tight">
-                    IIC Report Tracker
-                  </h1>
-                  {IS_TEST_MODE && (
-                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#DDF3E8] text-[#145A42] border border-[#BCE5D2]">
-                      TEST MODE
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs sm:text-[14.5px] text-[#64756B] leading-normal mt-0.5 truncate sm:overflow-visible">
-                  Centre for Innovation, Incubation &amp; Entrepreneurship (CII&amp;E)
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-3 sm:gap-3.5 shrink-0">
-              <a
-                href="/submit"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="hidden md:inline-flex items-center gap-1.5 text-xs font-semibold text-[#145A42] bg-[#F5F9F6] hover:bg-[#DDF3E8] px-3.5 py-2 rounded-xl border border-[#DFEAE2] transition-colors shadow-xs"
-              >
-                <span>Submission Form</span>
-              </a>
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-700 bg-rose-50 hover:bg-rose-100 border border-rose-200 px-3.5 py-2 rounded-xl transition-colors shadow-xs"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Sign out</span>
-              </button>
-            </div>
+      <div className="wrap">
+        <header className="masthead">
+          <div className="brand">
+            <div className="college">PSG College of Arts &amp; Science</div>
+            <div className="centre">Centre for Innovation, Incubation &amp; Entrepreneurship</div>
+            <h1>IIC REPORT TRACKER</h1>
           </div>
         </header>
 
-        {/* Tab Content Body */}
-        <main className="flex-1 px-4 sm:px-6 lg:px-8 pt-7 sm:pt-9 pb-10 bg-[#F5F9F6]">
-          {activeTab === 'dashboard' && (
-            <DashboardTab
-              reports={reports}
-              departments={departments}
-              compliance={compliance}
-            />
-          )}
+        <section id="loginArea" style={{ marginTop: '30px' }}>
+          <form className="box login" id="loginForm" onSubmit={handleLogin} noValidate>
+            <h2>Coordinator sign in</h2>
+            <p className="hint">
+              Departments submit reports at the <a href="/submit">submission page</a>. This page is
+              for the CII&amp;E team.
+            </p>
+            <label>
+              Email
+              <input
+                id="l_email"
+                type="email"
+                autoComplete="username"
+                value={loginEmail}
+                onChange={(e) => setLoginEmail(e.target.value)}
+                required
+              />
+            </label>
+            <label>
+              Password
+              <input
+                id="l_pass"
+                type="password"
+                autoComplete="current-password"
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                required
+              />
+            </label>
+            <div className="row" style={{ marginTop: '16px' }}>
+              <button className="btn" type="submit" id="l_btn" disabled={loginLoading}>
+                {loginLoading ? 'Signing in…' : 'Sign in'}
+              </button>
+              {loginError && (
+                <span className="msg err" id="l_msg" role="status">
+                  {loginError}
+                </span>
+              )}
+            </div>
+          </form>
+        </section>
+      </div>
+    );
+  }
 
-          {activeTab === 'reports' && (
-            <ReportsTab
-              reports={reports}
-              onUpdateReport={handleUpdateReport}
-              onDeleteReport={handleDeleteReport}
-            />
-          )}
+  // Signed in: Main Tracker with Horizontal Tabs (Screenshot 3)
+  return (
+    <div className="wrap">
+      {/* Centered Masthead with Coordinator Userbar */}
+      <header className="masthead">
+        <div className="brand">
+          <div className="college">PSG College of Arts &amp; Science</div>
+          <div className="centre">Centre for Innovation, Incubation &amp; Entrepreneurship</div>
+          <h1>IIC REPORT TRACKER</h1>
+        </div>
+        <div className="userbar" id="userbar">
+          <span id="who">{session.user?.email || 'iic@psgcas.ac.in'}</span>
+          <button className="btn ghost small" type="button" id="logout" onClick={handleLogout}>
+            Sign out
+          </button>
+        </div>
+      </header>
 
-          {activeTab === 'summary' && (
-            <SummaryTab reports={reports} departments={departments} />
-          )}
+      {/* Admin Area */}
+      <div id="adminArea">
+        {/* Green Sharebar (.sharebar from Screenshot 3) */}
+        <div className="sharebar">
+          <div className="linkbox">
+            <span className="hint" style={{ margin: 0 }}>
+              <b>Department submission link:</b>
+            </span>
+            <code id="subLink">
+              {typeof window !== 'undefined' ? `${window.location.origin}/submit` : 'https://iicactivitytracker.netlify.app/submit'}
+            </code>
+            <button className="btn ghost small" type="button" id="copyLink" onClick={handleCopyLink}>
+              {copiedLink ? 'Copied!' : 'Copy link'}
+            </button>
+          </div>
+          <a className="btn ghost small" id="openSubmit" href="/submit" target="_blank" rel="noopener">
+            Open submission page
+          </a>
+          <a
+            className="btn ghost small"
+            href="/submit"
+            target="_blank"
+            rel="noopener"
+            title="Opens the submission page in coordinator mode: the 10-day deadline doesn't apply"
+          >
+            Add a previous month's report
+          </a>
+        </div>
 
-          {activeTab === 'queries' && (
-            <QueriesTab
-              queries={queries}
-              onUpdateQuery={handleUpdateQuery}
-              onDeleteQuery={handleDeleteQuery}
-            />
-          )}
+        {/* Horizontal Navigation Tabs (Screenshot 3) */}
+        <nav role="tablist">
+          <button
+            role="tab"
+            data-tab="dash"
+            aria-selected={activeTab === 'dashboard'}
+            onClick={() => setActiveTab('dashboard')}
+          >
+            Dashboard
+          </button>
+          <button
+            role="tab"
+            data-tab="reports"
+            aria-selected={activeTab === 'reports'}
+            onClick={() => setActiveTab('reports')}
+          >
+            All reports{' '}
+            {unreadReportsCount > 0 && (
+              <span className="badge" id="rBadge" title="Unread reports">
+                {unreadReportsCount}
+              </span>
+            )}
+          </button>
+          <button
+            role="tab"
+            data-tab="summary"
+            aria-selected={activeTab === 'summary'}
+            onClick={() => setActiveTab('summary')}
+          >
+            Summary
+          </button>
+          <button
+            role="tab"
+            data-tab="queries"
+            aria-selected={activeTab === 'queries'}
+            onClick={() => setActiveTab('queries')}
+          >
+            Queries{' '}
+            {openQueriesCount > 0 && (
+              <span className="badge" id="qBadge">
+                {openQueriesCount}
+              </span>
+            )}
+          </button>
+          <button
+            role="tab"
+            data-tab="depts"
+            aria-selected={activeTab === 'departments'}
+            onClick={() => setActiveTab('departments')}
+          >
+            Departments &amp; faculty
+          </button>
+          <button
+            role="tab"
+            data-tab="emails"
+            aria-selected={activeTab === 'emails'}
+            onClick={() => setActiveTab('emails')}
+          >
+            Emails
+          </button>
+        </nav>
 
-          {activeTab === 'departments' && (
-            <DepartmentsTab
-              departments={departments}
-              reports={reports}
-              onAddDepartment={handleAddDepartment}
-              onBulkAddDepartments={handleBulkAddDepartments}
-              onUpdateDepartment={handleUpdateDepartment}
-              onDeleteDepartment={handleDeleteDepartment}
-            />
-          )}
+        {/* Active Tab Views */}
+        {activeTab === 'dashboard' && (
+          <DashboardTab
+            reports={reports}
+            departments={departments}
+            compliance={compliance}
+            onUpdateCompliance={handleUpdateCompliance}
+          />
+        )}
 
-          {activeTab === 'emails' && <EmailsTab />}
-        </main>
+        {activeTab === 'reports' && (
+          <ReportsTab
+            reports={reports}
+            departments={departments}
+            onUpdateReport={handleUpdateReport}
+            onDeleteReport={handleDeleteReport}
+            onRefresh={loadAllData}
+          />
+        )}
+
+        {activeTab === 'summary' && (
+          <SummaryTab
+            reports={reports}
+            departments={departments}
+            onUpdateReport={handleUpdateReport}
+            onDeleteReport={handleDeleteReport}
+          />
+        )}
+
+        {activeTab === 'queries' && (
+          <QueriesTab
+            queries={queries}
+            departments={departments}
+            onUpdateQuery={handleUpdateQuery}
+            onDeleteQuery={handleDeleteQuery}
+            onRefresh={loadAllData}
+          />
+        )}
+
+        {activeTab === 'departments' && (
+          <DepartmentsTab
+            departments={departments}
+            onAddDepartment={handleAddDepartment}
+            onBulkAddDepartments={handleBulkAddDepartments}
+            onUpdateDepartment={handleUpdateDepartment}
+            onDeleteDepartment={handleDeleteDepartment}
+          />
+        )}
+
+        {activeTab === 'emails' && (
+          <EmailsTab departments={departments} reports={reports} />
+        )}
       </div>
     </div>
   );

@@ -57,6 +57,7 @@ export interface Report {
   file_path: string;
   file_name: string;
   file_size: number;
+  file_url?: string;
   formatted?: boolean;
   submission?: string;
   verification: VerificationStatus;
@@ -98,8 +99,12 @@ export interface QueryItem {
 
 export interface ComplianceItem {
   id: string;
+  code?: string;
+  year?: number;
   count?: number;
+  status?: string;
   target?: string;
+  remarks?: string;
   notes?: string;
   updated_at?: string;
 }
@@ -116,7 +121,10 @@ export interface EmailLogItem {
   id?: string;
   kind: 'submitted' | 'status' | 'reminder' | 'reminder_summary' | 'test' | string;
   recipients?: string[];
-  summary: string;
+  recipient?: string;
+  subject?: string;
+  status?: string;
+  summary?: string;
   status_code?: number | null;
   error_msg?: string | null;
   created_at: string;

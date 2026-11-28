@@ -1,25 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import {
-  FileText,
-  Image as ImageIcon,
-  UploadCloud,
-  CheckCircle2,
-  AlertCircle,
-  Send,
-  Loader2,
-  RotateCcw,
-  FolderOpen,
-  X,
-  Download,
-  Sparkles
-} from 'lucide-react';
-import { DepartmentHeader } from '@/components/department/DepartmentHeader';
-import { IICMarqueeStrip } from '@/components/department/IICMarqueeStrip';
 import { supabase, STORAGE_BUCKET, IS_TEST_MODE, MOCK_DEPTS } from '@/services/supabase';
-import type { Department, DepartmentType } from '@/types';
+import type { Department, DepartmentType, Report } from '@/types';
 import {
-  QUARTERS,
-  getMonthsForQuarter,
   formatMonthLabel,
   validateDocxFile,
   sanitizeFileName,
@@ -51,34 +33,39 @@ export const DepartmentPortal: React.FC = () => {
   const [departments, setDepartments] = useState<Department[]>([]);
   const [loadingDepts, setLoadingDepts] = useState(true);
 
-  // Section 1: Department & Faculty Details
-  const [stream, setStream] = useState<DepartmentType | ''>('');
+  // Form State
+  const [stream, setStream] = useState<DepartmentType | ''>('SF');
   const [selectedDeptName, setSelectedDeptName] = useState('');
+  const [deptSearchQuery, setDeptSearchQuery] = useState('');
+  const [deptComboOpen, setDeptComboOpen] = useState(false);
   const [selectedFacultyId, setSelectedFacultyId] = useState('');
   const [mobile, setMobile] = useState('');
   const [email, setEmail] = useState('');
 
-  // Section 2: Activity Information
-  const [quarter, setQuarter] = useState<string>('');
+  // Activity Information
+  const [quarter, setQuarter] = useState<string>('Quarter 2');
   const [month, setMonth] = useState<string>('');
   const [activityType, setActivityType] = useState<string>('');
   const [reportTitle, setReportTitle] = useState('');
 
-  // Section 3: Upload Report
+  // Report File & Formatting
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [formattedBlob, setFormattedBlob] = useState<Blob | null>(null);
   const [docStats, setDocStats] = useState<{ text?: string; words?: number; images?: number } | null>(null);
   const [formattingStatus, setFormattingStatus] = useState<string>('');
   const [isFormatting, setIsFormatting] = useState(false);
-  const [dragActive, setDragActive] = useState(false);
 
-  // Section 4: Queries / Difficulties
+  // Queries / Difficulties
   const [queryText, setQueryText] = useState('');
 
-  // UI / Submission state
+  // Submission State
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitSuccess, setSubmitSuccess] = useState<SubmissionSuccessData | null>(null);
+
+  // Department submission history
+  const [deptHistory, setDeptHistory] = useState<Report[]>([]);
+  const [loadingHistory, setLoadingHistory] = useState(false);
 
   // Load departments from Supabase
   useEffect(() => {
@@ -97,13 +84,11 @@ export const DepartmentPortal: React.FC = () => {
           .order('name');
 
         if (error || !data || data.length === 0) {
-          console.warn('Using mock departments data:', error);
           setDepartments(MOCK_DEPTS);
         } else {
           setDepartments(data as Department[]);
         }
       } catch (err) {
-        console.warn('Failed to load departments, falling back to mock:', err);
         setDepartments(MOCK_DEPTS);
       } finally {
         setLoadingDepts(false);
@@ -124,6 +109,13 @@ export const DepartmentPortal: React.FC = () => {
     return Array.from(names).sort((a, b) => a.localeCompare(b));
   }, [departments, stream]);
 
+  // Filtered department list for combobox
+  const filteredDepts = useMemo(() => {
+    if (!deptSearchQuery.trim()) return uniqueDeptNames;
+    const q = deptSearchQuery.toLowerCase();
+    return uniqueDeptNames.filter((d) => d.toLowerCase().includes(q));
+  }, [uniqueDeptNames, deptSearchQuery]);
+
   // Faculty coordinators for the selected department
   const facultyOptions = useMemo(() => {
     if (!stream || !selectedDeptName) return [];
@@ -139,17 +131,20 @@ export const DepartmentPortal: React.FC = () => {
   const handleStreamChange = (val: DepartmentType | '') => {
     setStream(val);
     setSelectedDeptName('');
+    setDeptSearchQuery('');
     setSelectedFacultyId('');
     setMobile('');
     setEmail('');
+    setDeptHistory([]);
   };
 
-  // Handle department name change
-  const handleDeptChange = (deptName: string) => {
+  // Handle department name selection
+  const handleDeptSelect = (deptName: string) => {
     setSelectedDeptName(deptName);
+    setDeptSearchQuery(deptName);
+    setDeptComboOpen(false);
     const matching = departments.filter((d) => d.type === stream && d.name === deptName);
     if (matching.length === 1) {
-      // Auto-select single faculty
       setSelectedFacultyId(matching[0].id);
       setMobile(matching[0].mobile || '');
       setEmail(matching[0].email || '');
@@ -158,6 +153,7 @@ export const DepartmentPortal: React.FC = () => {
       setMobile('');
       setEmail('');
     }
+    loadDepartmentHistory(deptName, stream);
   };
 
   // Handle faculty selection
@@ -173,13 +169,64 @@ export const DepartmentPortal: React.FC = () => {
     }
   };
 
-  // Month options for selected quarter
-  const monthGroups = useMemo(() => {
-    if (!quarter) return [];
-    return getMonthsForQuarter(quarter);
+  // Fetch department submission history
+  const loadDepartmentHistory = async (deptName: string, deptType: string) => {
+    if (!deptName) return;
+    setLoadingHistory(true);
+    try {
+      if (IS_TEST_MODE) {
+        setDeptHistory([]);
+        return;
+      }
+      const { data } = await supabase
+        .from('reports')
+        .select('*')
+        .eq('dept', deptName)
+        .eq('type', deptType)
+        .order('created_at', { ascending: false });
+
+      if (data) {
+        setDeptHistory(data as Report[]);
+      }
+    } catch (e) {
+      console.warn('Could not load department history:', e);
+    } finally {
+      setLoadingHistory(false);
+    }
+  };
+
+  // Quarter months definition (Sep-Nov: Q1, Dec-Feb: Q2, Mar-May: Q3, Jun-Aug: Q4)
+  const quarterMonths = useMemo(() => {
+    const yr = new Date().getFullYear();
+    if (quarter === 'Quarter 1') {
+      return [
+        { key: `${yr}-09`, label: `September ${yr}` },
+        { key: `${yr}-10`, label: `October ${yr}` },
+        { key: `${yr}-11`, label: `November ${yr}` },
+      ];
+    } else if (quarter === 'Quarter 2') {
+      return [
+        { key: `${yr}-12`, label: `December ${yr}` },
+        { key: `${yr + 1}-01`, label: `January ${yr + 1}` },
+        { key: `${yr + 1}-02`, label: `February ${yr + 1}` },
+      ];
+    } else if (quarter === 'Quarter 3') {
+      return [
+        { key: `${yr + 1}-03`, label: `March ${yr + 1}` },
+        { key: `${yr + 1}-04`, label: `April ${yr + 1}` },
+        { key: `${yr + 1}-05`, label: `May ${yr + 1}` },
+      ];
+    } else if (quarter === 'Quarter 4') {
+      return [
+        { key: `${yr + 1}-06`, label: `June ${yr + 1}` },
+        { key: `${yr + 1}-07`, label: `July ${yr + 1}` },
+        { key: `${yr + 1}-08`, label: `August ${yr + 1}` },
+      ];
+    }
+    return [];
   }, [quarter]);
 
-  // Activity type options for selected quarter (or all categories if quarter not yet chosen)
+  // Activity type options for selected quarter
   const activityOptions = useMemo(() => {
     return getFrameworkOptionsForQuarter(quarter);
   }, [quarter]);
@@ -187,14 +234,7 @@ export const DepartmentPortal: React.FC = () => {
   // Handle Quarter Change
   const handleQuarterChange = (qVal: string) => {
     setQuarter(qVal);
-    const groups = getMonthsForQuarter(qVal);
-    if (groups.length > 0 && groups[0].keys.length > 0) {
-      setMonth(groups[0].keys[0]);
-    } else {
-      setMonth('');
-    }
-    // If selected activity was a calendar or celebration activity for a different quarter, clear it.
-    // If it is NIRF, NISP or R&D, preserve the user's selection!
+    setMonth('');
     if (activityType.startsWith('cal|') || activityType.startsWith('day|')) {
       setActivityType('');
     }
@@ -210,7 +250,6 @@ export const DepartmentPortal: React.FC = () => {
     }
 
     setSelectedFile(file);
-    // Extract base text & images immediately as guaranteed fallback
     try {
       const extracted = await extractDocxTextAndImages(file);
       if (extracted && (extracted.words > 0 || extracted.images > 0)) {
@@ -224,20 +263,19 @@ export const DepartmentPortal: React.FC = () => {
 
   const processFormatting = async (file: File) => {
     setIsFormatting(true);
-    setFormattingStatus('Applying IIC Formatting Rules...');
+    setFormattingStatus('Applying standard IIC formatting rules...');
 
     try {
       const result = await formatDocx(file);
       if (result && result.blob) {
         setFormattedBlob(result.blob);
         setDocStats({ text: result.text, words: result.words, images: result.images });
-        setFormattingStatus(`✓ Document formatted according to IIC Rules: ${file.name}`);
+        setFormattingStatus(`✓ Document formatted to institutional standards (${file.name})`);
       } else {
         setFormattedBlob(file);
         setFormattingStatus('Original document preserved.');
       }
     } catch (e) {
-      console.warn('Docx formatter fallback to original file:', e);
       setFormattedBlob(file);
       setFormattingStatus('Ready for upload (original preserved).');
     } finally {
@@ -260,31 +298,34 @@ export const DepartmentPortal: React.FC = () => {
   const handleDrop = (e: React.DragEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    setDragActive(false);
     if (e.dataTransfer.files && e.dataTransfer.files[0]) {
       handleFileSelected(e.dataTransfer.files[0]);
     }
   };
 
-  const handleClearForm = () => {
-    setStream('');
-    setSelectedDeptName('');
-    setSelectedFacultyId('');
-    setMobile('');
-    setEmail('');
-    setQuarter('');
-    setMonth('');
-    setActivityType('');
-    setReportTitle('');
+  const handleClearFile = () => {
     setSelectedFile(null);
     setFormattedBlob(null);
     setDocStats(null);
     setFormattingStatus('');
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handleClearForm = () => {
+    setStream('SF');
+    setSelectedDeptName('');
+    setDeptSearchQuery('');
+    setSelectedFacultyId('');
+    setMobile('');
+    setEmail('');
+    setQuarter('Quarter 2');
+    setMonth('');
+    setActivityType('');
+    setReportTitle('');
+    handleClearFile();
     setQueryText('');
     setSubmitError(null);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
+    setDeptHistory([]);
   };
 
   // Submit Handler
@@ -292,48 +333,46 @@ export const DepartmentPortal: React.FC = () => {
     e.preventDefault();
     setSubmitError(null);
 
-    // Validation
     if (!stream) {
-      setSubmitError('Please select Aided or SF.');
+      setSubmitError('Please select Aided or SF in Field 1.');
       return;
     }
     if (!selectedDeptName) {
-      setSubmitError('Please select your department.');
+      setSubmitError('Please select your department in Field 2.');
       return;
     }
     if (!selectedFacultyId) {
-      setSubmitError('Please select the faculty coordinator.');
+      setSubmitError('Please select the faculty name in Field 3.');
       return;
     }
     if (!mobile.trim() || !email.trim()) {
-      setSubmitError('Please enter faculty mobile number and email.');
+      setSubmitError('Faculty mobile number and email are required (Fields 4 & 5).');
       return;
     }
 
-    // Must have either a report or a query
     const hasReport = !!selectedFile;
     const hasQuery = !!queryText.trim();
 
     if (!hasReport && !hasQuery) {
-      setSubmitError('Please either upload a report file or describe your query/difficulty.');
+      setSubmitError('Please either attach a report (Fields 8-10) or describe your difficulty in Field 11.');
       return;
     }
 
     if (hasReport) {
       if (!quarter) {
-        setSubmitError('Please select the quarter.');
+        setSubmitError('Please select the quarter in Field 6.');
         return;
       }
       if (!month) {
-        setSubmitError('Please select the month of activity.');
+        setSubmitError('Please select the month of activity in Field 7.');
         return;
       }
       if (!activityType) {
-        setSubmitError('Please select the activity type.');
+        setSubmitError('Please select the activity type in Field 8.');
         return;
       }
       if (!reportTitle.trim()) {
-        setSubmitError('Please enter the report title.');
+        setSubmitError('Please enter the report title in Field 9.');
         return;
       }
     }
@@ -352,7 +391,7 @@ export const DepartmentPortal: React.FC = () => {
         month: month || null,
       };
 
-      // Case A: Query only (no file attached)
+      // Case A: Query only
       if (!hasReport && hasQuery) {
         const queryPayload = {
           ...basePayload,
@@ -361,13 +400,7 @@ export const DepartmentPortal: React.FC = () => {
         };
 
         if (!IS_TEST_MODE) {
-          const { error: qError } = await supabase
-            .from('queries')
-            .insert(queryPayload);
-
-          if (qError) {
-            console.warn('Queries insert error:', qError);
-          }
+          await supabase.from('queries').insert(queryPayload);
         }
 
         setSubmitSuccess({
@@ -391,7 +424,6 @@ export const DepartmentPortal: React.FC = () => {
       const storagePath = `${id}/${safeName}`;
 
       if (!IS_TEST_MODE) {
-        // Upload to Supabase Storage
         const { error: uploadError } = await supabase.storage
           .from(STORAGE_BUCKET)
           .upload(storagePath, fileToUpload, {
@@ -403,7 +435,6 @@ export const DepartmentPortal: React.FC = () => {
           throw uploadError;
         }
 
-        // Insert record into reports table (Notice: no .select() to preserve RLS for anonymous submissions)
         const reportPayload = {
           id,
           ...basePayload,
@@ -431,7 +462,6 @@ export const DepartmentPortal: React.FC = () => {
           throw repError;
         }
 
-        // If queries were also provided alongside the report
         if (hasQuery) {
           await supabase.from('queries').insert({
             ...basePayload,
@@ -452,6 +482,7 @@ export const DepartmentPortal: React.FC = () => {
         fileName: selectedFile.name,
         email: email.trim(),
       });
+      loadDepartmentHistory(selectedDeptName, stream);
     } catch (err: any) {
       console.error('Submission failed:', err);
       setSubmitError(getFriendlyErrorMessage(err));
@@ -461,545 +492,586 @@ export const DepartmentPortal: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen bg-[#F5F9F6] text-[#1C3027] flex flex-col font-sans">
-      {/* Top Banner Header with PSGCAS Branding, IIC Branding & Heritage Building Illustration */}
-      <DepartmentHeader />
-
-      {/* Full-width continuous horizontal marquee strip directly below header */}
-      <IICMarqueeStrip />
-
-      {/* Main Submission Container */}
-      <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
-        {/* Success Modal / Screen */}
-        {submitSuccess ? (
-          <div className="bg-white rounded-3xl shadow-sm border border-[#DFEAE2] p-8 sm:p-12 text-center max-w-2xl mx-auto my-12 animate-in fade-in duration-300">
-            <div className="w-16 h-16 bg-[#DDF3E8] text-[#145A42] rounded-full flex items-center justify-center mx-auto mb-4">
-              <CheckCircle2 className="w-10 h-10" />
-            </div>
-            <h2 className="text-2xl font-bold text-[#1C3027] mb-2">
-              {submitSuccess.type === 'report' ? 'Report Submitted Successfully!' : 'Query Received'}
-            </h2>
-            <p className="text-[#64756B] text-sm max-w-md mx-auto mb-6">
-              {submitSuccess.type === 'report'
-                ? `Your IIC activity report for ${submitSuccess.month} (${submitSuccess.quarter}) has been safely submitted and forwarded to CII&E for verification.`
-                : 'Your query has been logged. The CII&E Innovation Council team will review and contact you shortly.'}
-            </p>
-
-            <div className="bg-[#F5F9F6] rounded-2xl p-4 text-left text-xs sm:text-sm border border-[#DFEAE2] max-w-md mx-auto space-y-2 mb-8">
-              <div className="flex justify-between border-b border-[#DFEAE2] pb-2">
-                <span className="text-[#64756B]">Department:</span>
-                <span className="font-semibold text-[#1C3027]">{submitSuccess.departmentName}</span>
-              </div>
-              <div className="flex justify-between border-b border-[#DFEAE2] pb-2">
-                <span className="text-[#64756B]">Faculty Coordinator:</span>
-                <span className="font-semibold text-[#1C3027]">{submitSuccess.facultyName}</span>
-              </div>
-              {submitSuccess.title && (
-                <div className="flex justify-between border-b border-[#DFEAE2] pb-2">
-                  <span className="text-[#64756B]">Report Title:</span>
-                  <span className="font-semibold text-[#1C3027] text-right max-w-[240px] truncate">{submitSuccess.title}</span>
-                </div>
-              )}
-              <div className="flex justify-between pt-1">
-                <span className="text-[#64756B]">Acknowledgement:</span>
-                <span className="font-medium text-[#145A42]">Sent to {submitSuccess.email}</span>
-              </div>
-            </div>
-
-            <button
-              onClick={() => {
-                setSubmitSuccess(null);
-                handleClearForm();
-              }}
-              className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#145A42] hover:bg-[#198754] text-white text-sm font-semibold shadow-md transition"
-            >
-              <RotateCcw className="w-4 h-4" />
-              Submit Another Report
-            </button>
+    <div className="with-ticker" style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
+      <div className="wrap" style={{ flex: 1, paddingBottom: '70px' }}>
+        {/* Institutional Masthead (Screenshots 1 & 2) */}
+        <header className="masthead">
+          <div className="brand">
+            <div className="college">PSG College of Arts &amp; Science</div>
+            <div className="centre">Centre for Innovation, Incubation &amp; Entrepreneurship</div>
+            <h1>IIC Report Submission</h1>
           </div>
-        ) : (
-          /* Main Form Card */
-          <div className="bg-white rounded-3xl shadow-sm border border-[#DFEAE2] p-6 sm:p-8 md:p-10">
-            {/* Title Section */}
-            <div className="flex items-center gap-3.5 mb-6">
-              <div className="w-11 h-11 bg-[#145A42] rounded-2xl flex items-center justify-center text-white shadow-sm shrink-0">
-                <FileText className="w-6 h-6" />
+        </header>
+
+        <main id="main" className="panel" style={{ marginTop: '20px' }}>
+          {/* Submission Success Screen */}
+          {submitSuccess ? (
+            <div className="box done" id="s_done">
+              <h2 id="s_doneTitle">
+                {submitSuccess.type === 'report' ? 'Report submitted' : 'Query received'}
+              </h2>
+              <dl className="kv" id="s_doneList">
+                <dt>Department</dt>
+                <dd>
+                  {submitSuccess.departmentName} <span className="tag">{stream}</span>
+                </dd>
+                <dt>Faculty</dt>
+                <dd>{submitSuccess.facultyName}</dd>
+                <dt>Email</dt>
+                <dd>{submitSuccess.email}</dd>
+                {submitSuccess.title && (
+                  <>
+                    <dt>Report title</dt>
+                    <dd>{submitSuccess.title}</dd>
+                  </>
+                )}
+                {submitSuccess.quarter && (
+                  <>
+                    <dt>Quarter</dt>
+                    <dd>{submitSuccess.quarter}</dd>
+                  </>
+                )}
+                {submitSuccess.month && (
+                  <>
+                    <dt>Month</dt>
+                    <dd>{submitSuccess.month}</dd>
+                  </>
+                )}
+                {submitSuccess.fileName && (
+                  <>
+                    <dt>Report file</dt>
+                    <dd>{submitSuccess.fileName}</dd>
+                  </>
+                )}
+                {submitSuccess.queryText && (
+                  <>
+                    <dt>Query</dt>
+                    <dd>{submitSuccess.queryText}</dd>
+                  </>
+                )}
+              </dl>
+              <p className="hint" id="s_doneStatus" style={{ marginTop: '12px' }}>
+                Confirmation has been sent to <b>{submitSuccess.email}</b>. Submission ID:{' '}
+                <code>{submitSuccess.id}</code>
+              </p>
+              <div className="row" style={{ marginTop: '18px' }}>
+                <button
+                  className="btn"
+                  type="button"
+                  onClick={() => {
+                    setSubmitSuccess(null);
+                    handleClearForm();
+                  }}
+                >
+                  Submit another report
+                </button>
               </div>
-              <div>
-                <h1 className="text-xl sm:text-2xl font-bold text-[#1C3027] tracking-tight leading-snug">
-                  IIC Report Submission
-                </h1>
-                <p className="text-xs sm:text-sm text-[#64756B] font-medium">
-                  Submit your department's monthly IIC activity report.
+            </div>
+          ) : (
+            /* Main Form (Screenshots 1 & 2) */
+            <form className="box" id="subForm" onSubmit={handleSubmit} noValidate>
+              <div style={{ display: 'grid', gap: '4px' }}>
+                <h2>Submit your department's IIC report</h2>
+                <p className="hint">
+                  Fill in fields 1–7, then either <b>attach your report</b> (fields 8 to 10) or, if you
+                  can't submit it, <b>describe your difficulty</b> in field 11. You'll get an email when
+                  it's received and when it's verified or answered.
                 </p>
               </div>
-            </div>
 
-            {/* Template Download Cards */}
-            <div className="grid grid-cols-1 auto-rows-fr gap-4 sm:gap-5 mb-8">
-              {/* Word Template Card */}
-              <div className="h-full bg-[#EDF8F2] border border-[#DFEAE2] rounded-2xl p-5 sm:p-6 grid grid-cols-[56px_minmax(0,1fr)] sm:grid-cols-[60px_minmax(0,1fr)_auto] items-center gap-4 sm:gap-5 lg:gap-6 transition hover:shadow-xs hover:border-[#BCE5D2]">
-                {/* 1. Fixed-size Icon Container (56-60px) */}
-                <div className="w-14 h-14 sm:w-[60px] sm:h-[60px] min-w-[56px] sm:min-w-[60px] bg-[#145A42] text-white font-bold rounded-2xl flex items-center justify-center shrink-0 shadow-xs">
-                  <span className="text-xl sm:text-2xl font-black">W</span>
+              {/* Template Download Cards */}
+              <div className="tmpl">
+                <div className="tmpl-text">
+                  <b>IIC event report format (Word)</b>
+                  <span className="hint">
+                    Write your report in this format and upload it in field 10. The event title must
+                    contain words like Innovation, Entrepreneurship, Incubation, Start-Up or IPR, or MIC
+                    will not take it for verification.
+                  </span>
                 </div>
+                <a
+                  className="btn small"
+                  href="/templates/IIC_Report_Template.docx"
+                  download="IIC_Report_Template.docx"
+                >
+                  Download template
+                </a>
+              </div>
 
-                {/* 2. Content (Occupies maximum available space, left-aligned, vertically centred) */}
-                <div className="min-w-0 flex flex-col justify-center">
-                  <h3 className="text-sm sm:text-base font-bold text-[#1C3027] leading-snug">
-                    IIC Event Report Format (Word)
-                  </h3>
-                  <p className="text-xs sm:text-[13px] text-[#64756B] mt-1 sm:mt-1.5 leading-relaxed">
-                    Use this format to write your report. The event title must include Innovation, Entrepreneurship, Incubation, Start-Up, IPR or MIC.
-                  </p>
+              <div className="tmpl">
+                <div className="tmpl-text">
+                  <b>IIC event poster template</b>
+                  <span className="hint">
+                    Use this layout for the event poster: department, event title, resource person, date,
+                    venue and time. Attach the poster in your report.
+                  </span>
                 </div>
+                <a
+                  className="btn small"
+                  href="/templates/IIC_Poster_Template.jpg"
+                  download="IIC_Poster_Template.jpg"
+                >
+                  Download poster template
+                </a>
+              </div>
 
-                {/* 3. Download Button (Extreme right, compact horizontal padding, single line, no shrink, vertically centred) */}
-                <div className="col-span-2 sm:col-span-1 justify-self-stretch sm:justify-self-end mt-1 sm:mt-0">
-                  <a
-                    href="/templates/IIC_Report_Template.docx"
-                    download="IIC_Report_Template.docx"
-                    className="inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-xl text-xs font-semibold text-[#145A42] bg-white border border-[#DFEAE2] hover:bg-[#DDF3E8] hover:border-[#BCE5D2] shadow-xs shrink-0 whitespace-nowrap transition-colors w-full sm:w-auto"
+              {/* 11 Numbered Fields inside .grid */}
+              <div className="grid">
+                {/* 1. Aided or SF */}
+                <label>
+                  <span>
+                    <span className="num">1</span>Aided or SF
+                  </span>
+                  <select
+                    id="s_type"
+                    value={stream}
+                    onChange={(e) => handleStreamChange(e.target.value as DepartmentType)}
+                    required
                   >
-                    <Download className="w-3.5 h-3.5 text-[#198754] shrink-0" />
-                    <span>Download Report Template</span>
-                  </a>
-                </div>
-              </div>
+                    <option value="">Select…</option>
+                    <option value="Aided">Aided</option>
+                    <option value="SF">SF</option>
+                  </select>
+                </label>
 
-              {/* Poster Template Card */}
-              <div className="h-full bg-[#EDF8F2] border border-[#DFEAE2] rounded-2xl p-5 sm:p-6 grid grid-cols-[56px_minmax(0,1fr)] sm:grid-cols-[60px_minmax(0,1fr)_auto] items-center gap-4 sm:gap-5 lg:gap-6 transition hover:shadow-xs hover:border-[#BCE5D2]">
-                {/* 1. Fixed-size Icon Container (56-60px) */}
-                <div className="w-14 h-14 sm:w-[60px] sm:h-[60px] min-w-[56px] sm:min-w-[60px] bg-[#198754] text-white rounded-2xl flex items-center justify-center shrink-0 shadow-xs">
-                  <ImageIcon className="w-7 h-7 text-white" />
-                </div>
-
-                {/* 2. Content (Occupies maximum available space, left-aligned, vertically centred) */}
-                <div className="min-w-0 flex flex-col justify-center">
-                  <h3 className="text-sm sm:text-base font-bold text-[#1C3027] leading-snug">
-                    IIC Event Poster Template
-                  </h3>
-                  <p className="text-xs sm:text-[13px] text-[#64756B] mt-1 sm:mt-1.5 leading-relaxed">
-                    Use this layout for the event poster. Attach the poster in your report.
-                  </p>
-                </div>
-
-                {/* 3. Download Button (Extreme right, compact horizontal padding, single line, no shrink, vertically centred) */}
-                <div className="col-span-2 sm:col-span-1 justify-self-stretch sm:justify-self-end mt-1 sm:mt-0">
-                  <a
-                    href="/templates/IIC_Poster_Template.jpg"
-                    download="IIC_Poster_Template.jpg"
-                    className="inline-flex items-center justify-center gap-2 px-3.5 sm:px-4 py-2.5 rounded-xl text-xs font-semibold text-[#145A42] bg-white border border-[#DFEAE2] hover:bg-[#DDF3E8] hover:border-[#BCE5D2] shadow-xs shrink-0 whitespace-nowrap transition-colors w-full sm:w-auto"
-                  >
-                    <Download className="w-3.5 h-3.5 text-[#198754] shrink-0" />
-                    <span>Download Poster Template</span>
-                  </a>
-                </div>
-              </div>
-            </div>
-
-            {/* Error Message Box */}
-            {submitError && (
-              <div className="mb-6 p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs sm:text-sm flex items-center gap-3 animate-in fade-in">
-                <AlertCircle className="w-5 h-5 text-rose-500 shrink-0" />
-                <span className="font-medium">{submitError}</span>
-              </div>
-            )}
-
-            {/* Submission Form */}
-            <form onSubmit={handleSubmit} noValidate>
-              {/* SECTION 1: Department & Faculty Details */}
-              <div className="mb-7">
-                <div className="bg-[#DDF3E8] rounded-xl px-4 py-2.5 flex items-center gap-3 mb-4">
-                  <div className="w-6 h-6 rounded-full bg-[#145A42] text-white font-bold text-xs flex items-center justify-center shrink-0">
-                    1
-                  </div>
-                  <h2 className="text-sm sm:text-base font-bold text-[#145A42]">
-                    Department &amp; Faculty Details
-                  </h2>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
-                  {/* Field 1: Aided or SF */}
-                  <div>
-                    <label className="text-xs font-bold text-[#1C3027] mb-1.5 block">
-                      Aided or SF <span className="text-rose-500">*</span>
-                    </label>
-                    <select
-                      value={stream}
-                      onChange={(e) => handleStreamChange(e.target.value as DepartmentType)}
-                      className="w-full px-3 py-2.5 bg-white border border-[#DFEAE2] rounded-xl text-xs sm:text-sm text-[#1C3027] focus:outline-none focus:ring-2 focus:ring-[#198754] focus:border-[#145A42] transition shadow-xs"
-                      required
-                    >
-                      <option value="">Select...</option>
-                      <option value="Aided">Aided</option>
-                      <option value="SF">SF</option>
-                    </select>
-                  </div>
-
-                  {/* Field 2: Department Name */}
-                  <div>
-                    <label className="text-xs font-bold text-[#1C3027] mb-1.5 block">
-                      Department Name <span className="text-rose-500">*</span>
-                    </label>
-                    <select
-                      value={selectedDeptName}
-                      onChange={(e) => handleDeptChange(e.target.value)}
-                      disabled={!stream || loadingDepts}
-                      className="w-full px-3 py-2.5 bg-white border border-[#DFEAE2] rounded-xl text-xs sm:text-sm text-[#1C3027] focus:outline-none focus:ring-2 focus:ring-[#198754] focus:border-[#145A42] transition shadow-xs disabled:bg-slate-50 disabled:text-slate-400"
-                      required
-                    >
-                      <option value="">
-                        {!stream
-                          ? 'Select stream first'
-                          : loadingDepts
-                          ? 'Loading departments...'
-                          : 'Select department'}
-                      </option>
-                      {uniqueDeptNames.map((name) => (
-                        <option key={name} value={name}>
-                          {name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Field 3: Faculty Name */}
-                  <div>
-                    <label className="text-xs font-bold text-[#1C3027] mb-1.5 block">
-                      Faculty Name <span className="text-rose-500">*</span>
-                    </label>
-                    <select
-                      value={selectedFacultyId}
-                      onChange={(e) => handleFacultyChange(e.target.value)}
-                      disabled={!selectedDeptName}
-                      className="w-full px-3 py-2.5 bg-white border border-[#DFEAE2] rounded-xl text-xs sm:text-sm text-[#1C3027] focus:outline-none focus:ring-2 focus:ring-[#198754] focus:border-[#145A42] transition shadow-xs disabled:bg-slate-50 disabled:text-slate-400"
-                      required
-                    >
-                      <option value="">
-                        {!selectedDeptName ? 'Select department first' : 'Select faculty'}
-                      </option>
-                      {facultyOptions.map((fac) => (
-                        <option key={fac.id} value={fac.id}>
-                          {fac.faculty}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Field 4: Mobile Number */}
-                  <div>
-                    <label className="text-xs font-bold text-[#1C3027] mb-1.5 block">
-                      Mobile Number <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      type="tel"
-                      value={mobile}
-                      onChange={(e) => setMobile(e.target.value)}
-                      placeholder="Enter mobile number"
-                      maxLength={15}
-                      className="w-full px-3 py-2.5 bg-white border border-[#DFEAE2] rounded-xl text-xs sm:text-sm text-[#1C3027] placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#198754] focus:border-[#145A42] transition shadow-xs"
-                      required
-                    />
-                  </div>
-
-                  {/* Field 5: Email */}
-                  <div>
-                    <label className="text-xs font-bold text-[#1C3027] mb-1.5 block">
-                      Email <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="Enter email address"
-                      maxLength={100}
-                      className="w-full px-3 py-2.5 bg-white border border-[#DFEAE2] rounded-xl text-xs sm:text-sm text-[#1C3027] placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#198754] focus:border-[#145A42] transition shadow-xs"
-                      required
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* SECTION 2: Activity Information */}
-              <div className="mb-7">
-                <div className="bg-[#DDF3E8] rounded-xl px-4 py-2.5 flex items-center gap-3 mb-4">
-                  <div className="w-6 h-6 rounded-full bg-[#145A42] text-white font-bold text-xs flex items-center justify-center shrink-0">
-                    2
-                  </div>
-                  <h2 className="text-sm sm:text-base font-bold text-[#145A42]">
-                    Activity Information
-                  </h2>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                  {/* Field 1: Quarter */}
-                  <div>
-                    <label className="text-xs font-bold text-[#1C3027] mb-1.5 block">
-                      Quarter <span className="text-rose-500">*</span>
-                    </label>
-                    <select
-                      value={quarter}
-                      onChange={(e) => handleQuarterChange(e.target.value)}
-                      className="w-full px-3 py-2.5 bg-white border border-[#DFEAE2] rounded-xl text-xs sm:text-sm text-[#1C3027] focus:outline-none focus:ring-2 focus:ring-[#198754] focus:border-[#145A42] transition shadow-xs"
-                      required
-                    >
-                      <option value="">Select quarter</option>
-                      {QUARTERS.map((q) => (
-                        <option key={q} value={q}>
-                          {q}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Field 2: Month of Activity */}
-                  <div>
-                    <label className="text-xs font-bold text-[#1C3027] mb-1.5 block">
-                      Month of Activity <span className="text-rose-500">*</span>
-                    </label>
-                    <select
-                      value={month}
-                      onChange={(e) => setMonth(e.target.value)}
-                      disabled={!quarter}
-                      className="w-full px-3 py-2.5 bg-white border border-[#DFEAE2] rounded-xl text-xs sm:text-sm text-[#1C3027] focus:outline-none focus:ring-2 focus:ring-[#198754] focus:border-[#145A42] transition shadow-xs disabled:bg-slate-50 disabled:text-slate-400"
-                      required
-                    >
-                      <option value="">{!quarter ? 'Select quarter first' : 'Select month'}</option>
-                      {monthGroups.map((g) => (
-                        <optgroup key={g.label} label={g.label}>
-                          {g.keys.map((k) => (
-                            <option key={k} value={k}>
-                              {formatMonthLabel(k)}
-                            </option>
-                          ))}
-                        </optgroup>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Field 3: Activity Type */}
-                  <div>
-                    <label className="text-xs font-bold text-[#1C3027] mb-1.5 block">
-                      Activity Type <span className="text-rose-500">*</span>
-                    </label>
-                    <ActivitySelect
-                      options={activityOptions}
-                      value={activityType}
-                      onChange={(val) => setActivityType(val)}
-                      quarter={quarter}
-                      required={!!selectedFile}
-                    />
-                  </div>
-
-                  {/* Field 4: Report Title */}
-                  <div>
-                    <label className="text-xs font-bold text-[#1C3027] mb-1.5 block">
-                      Report Title <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      type="text"
-                      value={reportTitle}
-                      onChange={(e) => setReportTitle(e.target.value)}
-                      placeholder="e.g. Session on Design Thinking and Ideation"
-                      maxLength={300}
-                      className="w-full px-3 py-2.5 bg-white border border-[#DFEAE2] rounded-xl text-xs sm:text-sm text-[#1C3027] placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#198754] focus:border-[#145A42] transition shadow-xs"
-                      required={!!selectedFile}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* SECTION 3: Upload Report */}
-              <div className="mb-7">
-                <div className="bg-[#DDF3E8] rounded-xl px-4 py-2.5 flex items-center gap-3 mb-4">
-                  <div className="w-6 h-6 rounded-full bg-[#145A42] text-white font-bold text-xs flex items-center justify-center shrink-0">
-                    3
-                  </div>
-                  <h2 className="text-sm sm:text-base font-bold text-[#145A42]">
-                    Upload Report
-                  </h2>
-                </div>
-
-                <div className="mb-2">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
-                    <label className="text-xs font-bold text-[#1C3027] block">
-                      Report File (Word .docx only, up to 5 MB) <span className="text-rose-500">*</span>
-                    </label>
-
-                    {/* Fixed IIC Formatting Badge */}
-                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#DDF3E8] border border-[#BCE5D2] text-xs font-semibold text-[#145A42] self-start sm:self-auto shadow-2xs">
-                      <Sparkles className="w-3.5 h-3.5 text-[#198754]" />
-                      <span>Format Report (IIC Rules)</span>
-                    </div>
-                  </div>
-
+                {/* 2. Department name (Searchable combobox matching Screenshot 2) */}
+                <div className="field combo" style={{ position: 'relative' }}>
+                  <label htmlFor="s_deptSearch">
+                    <span className="num">2</span>Department name
+                  </label>
                   <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                    className="hidden"
+                    id="s_deptSearch"
+                    type="text"
+                    role="combobox"
+                    aria-autocomplete="list"
+                    aria-expanded={deptComboOpen}
+                    autoComplete="off"
+                    spellCheck="false"
+                    placeholder="Type to search, e.g. commerce"
+                    value={deptSearchQuery}
                     onChange={(e) => {
-                      if (e.target.files && e.target.files[0]) {
-                        handleFileSelected(e.target.files[0]);
+                      setDeptSearchQuery(e.target.value);
+                      setDeptComboOpen(true);
+                      if (selectedDeptName && e.target.value !== selectedDeptName) {
+                        setSelectedDeptName('');
+                        setSelectedFacultyId('');
+                        setMobile('');
+                        setEmail('');
                       }
                     }}
+                    onFocus={() => setDeptComboOpen(true)}
                   />
+                  {deptComboOpen && (
+                    <ul
+                      id="s_deptList"
+                      className="combo-list"
+                      role="listbox"
+                      aria-label="Departments"
+                      style={{
+                        position: 'absolute',
+                        top: '100%',
+                        left: 0,
+                        right: 0,
+                        zIndex: 50,
+                        maxHeight: '220px',
+                        overflowY: 'auto',
+                        background: 'var(--surface)',
+                        border: '1px solid var(--line)',
+                        borderRadius: '0 0 var(--radius) var(--radius)',
+                        boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
+                        margin: 0,
+                        padding: '4px 0',
+                        listStyle: 'none',
+                      }}
+                    >
+                      {filteredDepts.length > 0 ? (
+                        filteredDepts.map((d) => (
+                          <li
+                            key={d}
+                            style={{
+                              padding: '8px 12px',
+                              cursor: 'pointer',
+                              fontSize: '14px',
+                              color: 'var(--fg)',
+                              borderBottom: '1px solid rgba(255,255,255,0.03)',
+                            }}
+                            onMouseEnter={(e) => {
+                              (e.currentTarget as HTMLElement).style.background = 'var(--sunk)';
+                            }}
+                            onMouseLeave={(e) => {
+                              (e.currentTarget as HTMLElement).style.background = 'transparent';
+                            }}
+                            onClick={() => handleDeptSelect(d)}
+                          >
+                            {d}
+                          </li>
+                        ))
+                      ) : (
+                        <li style={{ padding: '8px 12px', color: 'var(--muted)', fontSize: '13px' }}>
+                          No matching department in {stream}
+                        </li>
+                      )}
+                    </ul>
+                  )}
+                </div>
 
-                  {/* Dashed Dropzone */}
+                {/* 3. Faculty name */}
+                <label>
+                  <span>
+                    <span className="num">3</span>Faculty name
+                  </span>
+                  <select
+                    id="s_fac"
+                    value={selectedFacultyId}
+                    onChange={(e) => handleFacultyChange(e.target.value)}
+                    disabled={!selectedDeptName}
+                    required
+                  >
+                    <option value="">
+                      {!selectedDeptName ? 'Select department first' : 'Select faculty'}
+                    </option>
+                    {facultyOptions.map((fac) => (
+                      <option key={fac.id} value={fac.id}>
+                        {fac.faculty}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                {/* 4. Mobile number */}
+                <label>
+                  <span>
+                    <span className="num">4</span>Mobile number
+                  </span>
+                  <input
+                    id="s_mob"
+                    value={mobile}
+                    onChange={(e) => setMobile(e.target.value)}
+                    placeholder="Fills in from faculty"
+                    readOnly={!!selectedFaculty?.mobile}
+                  />
+                </label>
+
+                {/* 5. Email */}
+                <label>
+                  <span>
+                    <span className="num">5</span>Email
+                  </span>
+                  <input
+                    id="s_email"
+                    type="email"
+                    maxLength={150}
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="Fills in from faculty"
+                    readOnly={!!selectedFaculty?.email}
+                  />
+                </label>
+
+                {/* 6. Quarter */}
+                <label>
+                  <span>
+                    <span className="num">6</span>Quarter
+                  </span>
+                  <select
+                    id="s_q"
+                    value={quarter}
+                    onChange={(e) => handleQuarterChange(e.target.value)}
+                    required
+                  >
+                    <option value="">Select…</option>
+                    <option value="Quarter 1">Quarter 1 (Sep – Nov)</option>
+                    <option value="Quarter 2">Quarter 2 (Dec – Feb)</option>
+                    <option value="Quarter 3">Quarter 3 (Mar – May)</option>
+                    <option value="Quarter 4">Quarter 4 (Jun – Aug)</option>
+                  </select>
+                </label>
+
+                {/* 7. Month of activity */}
+                <label>
+                  <span>
+                    <span className="num">7</span>Month of activity{' '}
+                    <span className="hint" style={{ fontWeight: 400 }}>
+                      — reports are accepted until the 10th of the next month
+                    </span>
+                  </span>
+                  <select
+                    id="s_month"
+                    value={month}
+                    onChange={(e) => setMonth(e.target.value)}
+                    disabled={!quarter}
+                    required
+                  >
+                    <option value="">{!quarter ? 'Select quarter first' : 'Select…'}</option>
+                    {quarterMonths.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                {/* 8. Activity type (Full width) */}
+                <div className="full">
+                  <label htmlFor="s_act" style={{ marginBottom: '6px' }}>
+                    <span>
+                      <span className="num">8</span>Activity type{' '}
+                      <span className="hint" style={{ fontWeight: 400 }}>
+                        — the IIC calendar activity, important day, NIRF Innovation component, NISP item
+                        or prescribed R&amp;D activity this report is for
+                      </span>
+                    </span>
+                  </label>
+                  <ActivitySelect
+                    options={activityOptions}
+                    value={activityType}
+                    onChange={(val) => setActivityType(val)}
+                    quarter={quarter}
+                    required={!!selectedFile}
+                  />
+                </div>
+
+                {/* 9. Report title (Full width) */}
+                <label className="full">
+                  <span>
+                    <span className="num">9</span>Report title
+                  </span>
+                  <input
+                    id="s_title"
+                    value={reportTitle}
+                    onChange={(e) => setReportTitle(e.target.value)}
+                    placeholder="e.g. Session on Design Thinking and Ideation"
+                    maxLength={300}
+                    required={!!selectedFile}
+                  />
+                </label>
+
+                {/* 10. Report file (Full width) */}
+                <div className="full">
+                  <label htmlFor="s_file">
+                    <span>
+                      <span className="num">10</span>Report file{' '}
+                      <span className="hint" style={{ fontWeight: 400 }}>
+                        — Word (.docx) only, up to 5 MB
+                      </span>
+                    </span>
+                  </label>
                   <div
+                    className="drop"
+                    id="s_drop"
                     onDragOver={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
-                      setDragActive(true);
-                    }}
-                    onDragLeave={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      setDragActive(false);
                     }}
                     onDrop={handleDrop}
                     onClick={() => fileInputRef.current?.click()}
-                    className={`border-2 border-dashed rounded-2xl p-6 sm:p-7 flex flex-col sm:flex-row items-center justify-between gap-4 transition cursor-pointer ${
-                      dragActive
-                        ? 'border-[#198754] bg-[#DDF3E8]/30'
-                        : selectedFile
-                        ? 'border-[#198754] bg-[#DDF3E8]/10'
-                        : 'border-[#DFEAE2] hover:border-[#198754] bg-[#FAFDFB] hover:bg-[#F0F9F4]'
-                    }`}
+                    style={{ cursor: 'pointer' }}
                   >
-                    <div className="flex items-center gap-4 text-center sm:text-left">
-                      <div className="w-12 h-12 rounded-xl bg-[#DDF3E8] text-[#145A42] flex items-center justify-center shrink-0 border border-[#BCE5D2]">
-                        <UploadCloud className="w-6 h-6 text-[#145A42]" />
-                      </div>
-                      <div>
-                        <p className="text-xs sm:text-sm font-semibold text-[#1C3027]">
-                          {selectedFile ? selectedFile.name : 'Choose or drag & drop your report file here'}
-                        </p>
-                        <p className="text-[11px] sm:text-xs text-[#64756B] mt-0.5">
-                          {selectedFile
-                            ? `${formatFileSize(selectedFile.size)} • Word document selected`
-                            : '.docx only, max 5 MB'}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      {selectedFile ? (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedFile(null);
-                            setFormattedBlob(null);
-                            setFormattingStatus('');
-                            if (fileInputRef.current) fileInputRef.current.value = '';
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#DFEAE2] bg-white text-rose-600 text-xs font-medium hover:bg-rose-50 transition"
-                        >
-                          <X className="w-3.5 h-3.5" /> Remove
-                        </button>
-                      ) : null}
-
+                    <input
+                      ref={fileInputRef}
+                      id="s_file"
+                      type="file"
+                      accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                      style={{ display: 'none' }}
+                      onChange={(e) => {
+                        if (e.target.files && e.target.files[0]) {
+                          handleFileSelected(e.target.files[0]);
+                        }
+                      }}
+                    />
+                    <span className="hint" id="s_fileInfo">
+                      {selectedFile
+                        ? `${selectedFile.name} (${formatFileSize(selectedFile.size)})`
+                        : 'No file chosen.'}
+                    </span>
+                    {selectedFile && (
                       <button
                         type="button"
+                        className="btn ghost small"
+                        id="s_clear"
                         onClick={(e) => {
                           e.stopPropagation();
-                          fileInputRef.current?.click();
+                          handleClearFile();
                         }}
-                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-[#DFEAE2] bg-white text-[#1C3027] font-semibold text-xs sm:text-sm shadow-xs hover:bg-[#F5F9F6] transition"
                       >
-                        <FolderOpen className="w-4 h-4 text-[#64756B]" />
-                        <span>Choose File</span>
+                        Remove file
                       </button>
+                    )}
+                  </div>
+                  {/* Word formatting notification & preview */}
+                  {formattingStatus && (
+                    <div
+                      style={{
+                        marginTop: '8px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        fontSize: '13px',
+                        color: 'var(--accent)',
+                      }}
+                    >
+                      <span>{formattingStatus}</span>
+                      {formattedBlob && !isFormatting && (
+                        <button
+                          type="button"
+                          className="btn ghost small"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDownloadPreview();
+                          }}
+                        >
+                          Download formatted preview
+                        </button>
+                      )}
                     </div>
-                  </div>
-
-                  {/* Formatting Agent Indicator & Download Preview Button */}
-                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                    {formattingStatus ? (
-                      <div className="flex items-center gap-2 text-[#145A42] font-medium">
-                        {isFormatting ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#198754]" />
-                        ) : (
-                          <Sparkles className="w-3.5 h-3.5 text-amber-500" />
-                        )}
-                        <span>{formattingStatus}</span>
-                      </div>
-                    ) : (
-                      <div />
-                    )}
-
-                    {formattedBlob && !isFormatting && (
-                      <button
-                        type="button"
-                        onClick={handleDownloadPreview}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[#BCE5D2] bg-[#DDF3E8] text-[#145A42] hover:bg-[#C8ECDC] font-semibold transition"
-                      >
-                        <Download className="w-3.5 h-3.5 text-[#145A42]" />
-                        <span>Preview Formatted Document</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* SECTION 4: Queries / Difficulties (Optional) */}
-              <div className="mb-8">
-                <div className="bg-[#DDF3E8] rounded-xl px-4 py-2.5 flex items-center gap-3 mb-4">
-                  <div className="w-6 h-6 rounded-full bg-[#145A42] text-white font-bold text-xs flex items-center justify-center shrink-0">
-                    4
-                  </div>
-                  <h2 className="text-sm sm:text-base font-bold text-[#145A42]">
-                    Queries / Difficulties (Optional)
-                  </h2>
+                  )}
                 </div>
 
-                <div>
+                {/* 11. Queries / Difficulties (Full width) */}
+                <label className="full">
+                  <span>
+                    <span className="num">11</span>Queries / Difficulties{' '}
+                    <span className="hint" style={{ fontWeight: 400 }}>
+                      — if you can't submit the report, explain why here and leave 8 to 10 empty
+                    </span>
+                  </span>
                   <textarea
+                    id="s_query"
+                    rows={3}
+                    maxLength={1000}
                     value={queryText}
                     onChange={(e) => setQueryText(e.target.value)}
-                    placeholder="If you are unable to submit the report, explain the reason here (max 500 characters)."
-                    maxLength={500}
-                    rows={3}
-                    className="w-full px-4 py-3 bg-white border border-[#DFEAE2] rounded-xl text-xs sm:text-sm text-[#1C3027] placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#198754] focus:border-[#145A42] transition shadow-xs min-h-[90px] resize-y"
+                    placeholder="e.g. The event was postponed to next month, or the upload is not working. The CII&amp;E team will get back to you."
                   />
-                  <div className="flex justify-end mt-1">
-                    <span className="text-[11px] text-[#64756B]">
-                      {queryText.length}/500
-                    </span>
-                  </div>
-                </div>
+                </label>
               </div>
 
-              {/* Action Buttons */}
-              <div className="flex items-center justify-center gap-4 pt-2">
-                <button
-                  type="button"
-                  onClick={handleClearForm}
-                  className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl border border-[#DFEAE2] bg-white text-[#64756B] text-xs sm:text-sm font-semibold hover:bg-[#F5F9F6] hover:text-[#1C3027] shadow-xs transition"
-                >
-                  <RotateCcw className="w-4 h-4 text-[#64756B]" />
-                  <span>Clear Form</span>
+              {/* Submit Button & Error Row */}
+              <div className="row" style={{ marginTop: '16px' }}>
+                <button className="btn" type="submit" id="s_btn" disabled={submitting}>
+                  {submitting ? 'Submitting…' : 'Submit'}
                 </button>
-
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="inline-flex items-center gap-2 px-7 py-2.5 rounded-xl bg-[#145A42] hover:bg-[#198754] text-white text-xs sm:text-sm font-semibold shadow-sm hover:shadow-md transition disabled:opacity-50"
-                >
-                  {submitting ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Send className="w-4 h-4" />
-                  )}
-                  <span>{submitting ? 'Submitting...' : 'Submit Report'}</span>
-                </button>
+                {submitError && (
+                  <span className="msg err" id="s_msg" role="status">
+                    {submitError}
+                  </span>
+                )}
               </div>
             </form>
+          )}
+
+          {/* Department Reports History Box */}
+          {selectedDeptName && (
+            <div className="box" id="s_histBox" style={{ marginTop: '24px' }}>
+              <div className="row" style={{ justifyContent: 'space-between' }}>
+                <h2 id="s_histTitle">Reports from {selectedDeptName}</h2>
+                <button
+                  className="btn ghost small"
+                  type="button"
+                  id="s_refresh"
+                  onClick={() => loadDepartmentHistory(selectedDeptName, stream)}
+                >
+                  {loadingHistory ? 'Loading…' : 'Refresh'}
+                </button>
+              </div>
+              <div className="scroll" id="s_hist" style={{ marginTop: '12px' }}>
+                {deptHistory.length > 0 ? (
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Quarter</th>
+                        <th>Month</th>
+                        <th>Report title</th>
+                        <th>File</th>
+                        <th>Status</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {deptHistory.map((rep) => (
+                        <tr key={rep.id}>
+                          <td>{rep.quarter || '—'}</td>
+                          <td>{formatMonthLabel(rep.month) || rep.month || '—'}</td>
+                          <td>
+                            <b>{rep.title}</b>
+                          </td>
+                          <td style={{ whiteSpace: 'nowrap' }}>
+                            <span className="hint">{rep.file_name}</span>
+                          </td>
+                          <td>
+                            <span
+                              className={`pill ${
+                                rep.verification === 'Verified'
+                                  ? 'p-ok'
+                                  : rep.verification === 'Rejected'
+                                  ? 'p-bad'
+                                  : 'p-warn'
+                              }`}
+                            >
+                              {rep.verification || 'Pending Verification'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : (
+                  <p className="hint" style={{ padding: '8px 0', margin: 0 }}>
+                    No reports submitted by this department yet.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Full-width continuous bottom ticker strip (Screenshot 1 & 2) */}
+      <div
+        className="ticker"
+        role="marquee"
+        aria-label="IIC verticals: Entrepreneurship, Innovation, Incubation, IPR, Startup"
+      >
+        <div className="tk-track">
+          <div className="tk-group">
+            <span className="tk-item">ENTREPRENEURSHIP</span>
+            <span className="tk-sep" aria-hidden="true">
+              ◆
+            </span>
+            <span className="tk-item">INNOVATION</span>
+            <span className="tk-sep" aria-hidden="true">
+              ◆
+            </span>
+            <span className="tk-item">INCUBATION</span>
+            <span className="tk-sep" aria-hidden="true">
+              ◆
+            </span>
+            <span className="tk-item">IPR</span>
+            <span className="tk-sep" aria-hidden="true">
+              ◆
+            </span>
+            <span className="tk-item">STARTUP</span>
           </div>
-        )}
-      </main>
+          <div className="tk-group" aria-hidden="true">
+            <span className="tk-item">ENTREPRENEURSHIP</span>
+            <span className="tk-sep" aria-hidden="true">
+              ◆
+            </span>
+            <span className="tk-item">INNOVATION</span>
+            <span className="tk-sep" aria-hidden="true">
+              ◆
+            </span>
+            <span className="tk-item">INCUBATION</span>
+            <span className="tk-sep" aria-hidden="true">
+              ◆
+            </span>
+            <span className="tk-item">IPR</span>
+            <span className="tk-sep" aria-hidden="true">
+              ◆
+            </span>
+            <span className="tk-item">STARTUP</span>
+          </div>
+        </div>
+      </div>
     </div>
   );
 };

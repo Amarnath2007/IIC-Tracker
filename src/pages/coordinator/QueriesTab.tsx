@@ -1,34 +1,25 @@
 import React, { useState, useMemo } from 'react';
-import {
-  MessageSquare,
-  Search,
-  Trash2,
-  Send,
-  CheckCircle2,
-  Clock,
-  AlertCircle,
-  FileSpreadsheet,
-} from 'lucide-react';
-import type { QueryItem, QueryStatus } from '@/types';
-import { StatusBadge, StreamBadge } from '@/components/common/Badge';
-import { formatDate, formatShortQuarter, formatMonthLabel } from '@/utils/common';
+import type { QueryItem } from '@/types';
+import { formatDate } from '@/utils/common';
 
 interface QueriesTabProps {
   queries: QueryItem[];
+  departments: any[];
   onUpdateQuery: (id: string, updates: Partial<QueryItem>) => Promise<void>;
   onDeleteQuery: (id: string) => Promise<void>;
+  onRefresh?: () => Promise<void>;
 }
 
 export const QueriesTab: React.FC<QueriesTabProps> = ({
   queries,
   onUpdateQuery,
   onDeleteQuery,
+  onRefresh,
 }) => {
   const [statusFilter, setStatusFilter] = useState<string>('open');
   const [streamFilter, setStreamFilter] = useState<string>('');
   const [searchTerm, setSearchTerm] = useState<string>('');
-
-  const [savingId, setSavingId] = useState<string | null>(null);
+  const [qMsg, setQMsg] = useState<{ text: string; type: 'ok' | 'err' } | null>(null);
 
   const filteredQueries = useMemo(() => {
     return queries.filter((q) => {
@@ -49,178 +40,159 @@ export const QueriesTab: React.FC<QueriesTabProps> = ({
     });
   }, [queries, statusFilter, streamFilter, searchTerm]);
 
-  const handleReplySave = async (id: string, reply: string) => {
-    setSavingId(id);
-    await onUpdateQuery(id, { reply });
-    setSavingId(null);
+  const handleStatusChange = async (id: string, status: string) => {
+    try {
+      await onUpdateQuery(id, { status: status as any });
+      setQMsg({ text: `Status updated to ${status}`, type: 'ok' });
+      setTimeout(() => setQMsg(null), 3000);
+    } catch {
+      setQMsg({ text: 'Failed to update status', type: 'err' });
+    }
+  };
+
+  const handleReplyBlur = async (id: string, oldReply: string, newReply: string) => {
+    if (oldReply === newReply) return;
+    try {
+      await onUpdateQuery(id, { reply: newReply });
+      setQMsg({ text: 'Reply saved', type: 'ok' });
+      setTimeout(() => setQMsg(null), 3000);
+    } catch {
+      setQMsg({ text: 'Failed to save reply', type: 'err' });
+    }
   };
 
   return (
-    <div className="space-y-6">
-      {/* Search and Filters */}
-      <div className="bg-white rounded-2xl p-5 border border-[#DFEAE2] shadow-xs flex flex-col sm:flex-row items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
-          {/* Status Filter */}
+    <section className="panel" id="tab-queries">
+      <div className="box">
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+          <h2>Queries from departments</h2>
+          {onRefresh && (
+            <button className="btn ghost small" type="button" onClick={onRefresh}>
+              Refresh
+            </button>
+          )}
+        </div>
+        <p className="hint" style={{ margin: '8px 0 12px' }}>
+          Difficulties raised on the submission page, including departments that could not submit their
+          report. <b>Type your reply, then set the status to Resolved</b>: the faculty member gets your
+          reply by email and sees it on the submission page.
+        </p>
+
+        {/* Filters */}
+        <div className="filters">
           <select
+            id="q_status"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="text-xs font-semibold border border-[#DFEAE2] rounded-xl px-3 py-2 bg-white text-[#145A42] focus:outline-none focus:ring-1 focus:ring-[#198754]"
+            aria-label="Filter by status"
           >
-            <option value="open">Open &amp; In Progress</option>
-            <option value="">All Queries</option>
+            <option value="open">Open and In Progress</option>
+            <option value="">All queries</option>
             <option value="Open">Open</option>
             <option value="In Progress">In Progress</option>
             <option value="Resolved">Resolved</option>
           </select>
 
-          {/* Stream Filter */}
           <select
+            id="q_type"
             value={streamFilter}
             onChange={(e) => setStreamFilter(e.target.value)}
-            className="text-xs font-semibold border border-[#DFEAE2] rounded-xl px-3 py-2 bg-white text-[#145A42] focus:outline-none focus:ring-1 focus:ring-[#198754]"
+            aria-label="Filter by Aided or SF"
           >
             <option value="">Aided &amp; SF</option>
-            <option value="Aided">Aided only</option>
-            <option value="SF">SF only</option>
+            <option value="Aided">Aided</option>
+            <option value="SF">SF</option>
           </select>
 
-          {/* Search Input */}
-          <div className="relative flex-1 sm:w-64">
-            <Search className="w-3.5 h-3.5 text-[#64756B] absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              type="text"
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              placeholder="Search query, faculty, reply…"
-              className="w-full text-xs border border-[#DFEAE2] rounded-xl pl-9 pr-3 py-2 bg-[#F5F9F6] focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#198754] text-[#1C3027]"
-            />
-          </div>
+          <input
+            type="search"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="Search query, faculty, reply…"
+            style={{ minWidth: '220px' }}
+          />
         </div>
 
-        <div className="text-xs text-[#64756B]">
-          Showing <b>{filteredQueries.length}</b> of <b>{queries.length}</b> queries
-        </div>
-      </div>
+        {qMsg && (
+          <span className={`msg ${qMsg.type}`} role="status" style={{ marginTop: '10px' }}>
+            {qMsg.text}
+          </span>
+        )}
 
-      {/* Queries Table */}
-      <div className="bg-white rounded-2xl border border-[#DFEAE2] shadow-xs overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left">
-            <thead>
-              <tr className="border-b border-[#DFEAE2] bg-[#F5F9F6] text-[#64756B] font-semibold whitespace-nowrap">
-                <th className="py-3 px-3">Received</th>
-                <th className="py-3 px-3">Department</th>
-                <th className="py-3 px-3">Faculty &amp; Contact</th>
-                <th className="py-3 px-3">Period</th>
-                <th className="py-3 px-3" style={{ minWidth: 220 }}>
-                  Faculty Query / Difficulty
-                </th>
-                <th className="py-3 px-3">Status</th>
-                <th className="py-3 px-3" style={{ minWidth: 220 }}>
-                  Coordinator Reply
-                </th>
-                <th className="py-3 px-3 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#DFEAE2]">
-              {filteredQueries.length === 0 ? (
+        {/* Queries Table */}
+        <div className="scroll" style={{ marginTop: '16px' }}>
+          {filteredQueries.length > 0 ? (
+            <table>
+              <thead>
                 <tr>
-                  <td colSpan={8} className="py-10 text-center text-[#64756B]">
-                    No queries match the selected criteria.
-                  </td>
+                  <th className="n">#</th>
+                  <th>Department</th>
+                  <th>Faculty &amp; Contact</th>
+                  <th>Submitted</th>
+                  <th style={{ minWidth: '240px' }}>Difficulty / Query</th>
+                  <th>Status</th>
+                  <th style={{ minWidth: '200px' }}>Coordinator Reply</th>
+                  <th>Actions</th>
                 </tr>
-              ) : (
-                filteredQueries.map((q) => (
-                  <tr key={q.id} className="hover:bg-[#F5F9F6] transition-colors">
-                    <td className="py-3 px-3 text-[#64756B] whitespace-nowrap">
-                      {formatDate(q.created_at)}
+              </thead>
+              <tbody>
+                {filteredQueries.map((q, i) => (
+                  <tr key={q.id}>
+                    <td className="n">{i + 1}</td>
+                    <td>
+                      <b>{q.dept}</b> <span className="tag">{q.type}</span>
                     </td>
-
-                    <td className="py-3 px-3">
-                      <span className="font-bold text-[#145A42] block">{q.dept}</span>
-                      <StreamBadge type={q.type} />
+                    <td>
+                      {q.faculty}
+                      <div className="hint">{q.email || q.mobile}</div>
                     </td>
-
-                    <td className="py-3 px-3 whitespace-nowrap">
-                      <span className="font-semibold text-[#1C3027] block">{q.faculty}</span>
-                      {q.mobile && <span className="text-[11px] text-[#64756B] block">{q.mobile}</span>}
-                      {q.email && <span className="text-[10px] text-[#64756B] block">{q.email}</span>}
+                    <td style={{ whiteSpace: 'nowrap' }}>{formatDate(q.created_at)}</td>
+                    <td>
+                      <div style={{ fontWeight: 500 }}>{q.query}</div>
+                      {q.title && <div className="hint">Relates to: {q.title}</div>}
                     </td>
-
-                    <td className="py-3 px-3 whitespace-nowrap">
-                      <span className="font-semibold text-[#145A42] block">
-                        {formatShortQuarter(q.quarter)}
-                      </span>
-                      <span className="text-[11px] text-[#64756B]">
-                        {formatMonthLabel(q.month)}
-                      </span>
-                    </td>
-
-                    <td className="py-3 px-3">
-                      <p className="font-medium text-[#1C3027] bg-[#F5F9F6] p-2.5 rounded-xl border border-[#DFEAE2] leading-relaxed">
-                        {q.query}
-                      </p>
-                      {q.report_id ? (
-                        <span className="inline-block mt-1 text-[10px] font-semibold text-[#145A42] bg-[#DDF3E8] px-2 py-0.5 rounded-lg border border-[#BCE5D2]">
-                          Report attached ({q.title || 'Untitled'})
-                        </span>
-                      ) : (
-                        <span className="inline-block mt-1 text-[10px] font-semibold text-[#D97706] bg-amber-50 px-2 py-0.5 rounded-lg border border-amber-200">
-                          Query only (no file)
-                        </span>
-                      )}
-                    </td>
-
-                    <td className="py-3 px-3 whitespace-nowrap">
+                    <td>
                       <select
-                        value={q.status}
-                        onChange={(e) =>
-                          onUpdateQuery(q.id, { status: e.target.value as QueryStatus })
-                        }
-                        className="text-xs font-semibold rounded-xl border border-[#DFEAE2] px-2.5 py-1.5 bg-white text-[#145A42] focus:outline-none focus:ring-1 focus:ring-[#198754]"
+                        className={`vsel v-${
+                          q.status === 'Resolved' ? 'ok' : q.status === 'In Progress' ? 'warn' : 'bad'
+                        }`}
+                        value={q.status || 'Open'}
+                        onChange={(e) => handleStatusChange(q.id, e.target.value)}
                       >
                         <option value="Open">Open</option>
                         <option value="In Progress">In Progress</option>
                         <option value="Resolved">Resolved</option>
                       </select>
                     </td>
-
-                    <td className="py-3 px-3">
-                      <textarea
+                    <td>
+                      <input
+                        className="fw-in"
                         defaultValue={q.reply || ''}
-                        onBlur={(e) => {
-                          if (e.target.value !== (q.reply || '')) {
-                            handleReplySave(q.id, e.target.value);
-                          }
-                        }}
+                        onBlur={(e) => handleReplyBlur(q.id, q.reply || '', e.target.value)}
                         placeholder="Type reply to faculty…"
-                        rows={2}
-                        className="w-full text-xs border border-[#DFEAE2] rounded-xl p-2 bg-white text-[#1C3027] focus:outline-none focus:ring-1 focus:ring-[#198754]"
                       />
-                      {savingId === q.id && (
-                        <span className="text-[10px] text-[#198754] font-semibold mt-0.5 block">
-                          Saving reply…
-                        </span>
-                      )}
                     </td>
-
-                    <td className="py-3 px-3 text-right whitespace-nowrap">
+                    <td>
                       <button
                         type="button"
+                        className="btn ghost small"
+                        style={{ color: 'var(--bad)', borderColor: 'rgba(240,150,145,0.3)' }}
                         onClick={() => onDeleteQuery(q.id)}
-                        className="p-1.5 text-slate-400 hover:text-[#DC2626] rounded-lg hover:bg-rose-50 transition-colors"
-                        title="Delete query"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        Delete
                       </button>
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ))}
+              </tbody>
+            </table>
+          ) : (
+            <div className="empty" style={{ padding: '24px 0' }}>
+              No queries match the selected filters.
+            </div>
+          )}
         </div>
       </div>
-    </div>
+    </section>
   );
 };
